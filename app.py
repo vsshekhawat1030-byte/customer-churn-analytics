@@ -32,6 +32,57 @@ INNER JOIN transaction_summary t
 """
 
 
+def generate_in_memory_sql_dataset(n_customers: int = 3000, seed: int = 42) -> pd.DataFrame:
+    rng = np.random.default_rng(seed)
+    customer_ids = np.arange(1001, 1001 + n_customers)
+    tenure_months = rng.integers(1, 73, size=n_customers)
+    contract_type = rng.choice(["Month-to-month", "One year", "Two year"], size=n_customers, p=[0.55, 0.25, 0.20])
+    monthly_charges = np.round(rng.uniform(25.0, 115.0, size=n_customers), 2)
+    support_tickets = rng.poisson(1.4, size=n_customers)
+    payment_delays = rng.poisson(0.7, size=n_customers)
+    usage_hours = np.round(np.clip(rng.normal(38, 14, size=n_customers), 2, 100), 1)
+    auto_pay = rng.choice([0, 1], size=n_customers, p=[0.45, 0.55])
+    total_spend = np.round(tenure_months * monthly_charges * rng.uniform(0.92, 1.05, size=n_customers), 2)
+
+    contract_risk = np.where(contract_type == "Month-to-month", 1.35, np.where(contract_type == "One year", -0.35, -1.25))
+    logit = (
+        -2.3
+        + contract_risk
+        - 0.042 * tenure_months
+        + 0.024 * (monthly_charges - 60)
+        + 0.62 * support_tickets
+        + 0.78 * payment_delays
+        - 0.032 * (usage_hours - 35)
+        - 0.55 * auto_pay
+        + rng.normal(0, 0.45, size=n_customers)
+    )
+    prob = 1 / (1 + np.exp(-logit))
+    churn = (rng.uniform(0, 1, size=n_customers) < prob).astype(int)
+
+    customers_df = pd.DataFrame({
+        "customer_id": customer_ids,
+        "tenure_months": tenure_months,
+        "contract_type": contract_type,
+        "auto_pay": auto_pay,
+        "churn": churn,
+    })
+    tx_df = pd.DataFrame({
+        "customer_id": customer_ids,
+        "monthly_charges": monthly_charges,
+        "total_spend": total_spend,
+        "support_tickets": support_tickets,
+        "payment_delays": payment_delays,
+        "usage_hours": usage_hours,
+    })
+
+    conn = sqlite3.connect(":memory:")
+    customers_df.to_sql("customers", conn, index=False, if_exists="replace")
+    tx_df.to_sql("transaction_summary", conn, index=False, if_exists="replace")
+    df = pd.read_sql_query(SQL_QUERY, conn)
+    conn.close()
+    return df
+
+
 def prepare_features(data: pd.DataFrame) -> pd.DataFrame:
     d = data.copy()
     d["spend_per_month"] = (d["total_spend"] / np.maximum(d["tenure_months"], 1)).round(2)
@@ -50,7 +101,7 @@ def load_dataset() -> pd.DataFrame:
         return df
     if os.path.exists("data/customer_churn.csv"):
         return pd.read_csv("data/customer_churn.csv")
-    raise FileNotFoundError("Missing data/churn_warehouse.db or data/customer_churn.csv")
+    return generate_in_memory_sql_dataset()
 
 
 @st.cache_resource
@@ -189,7 +240,7 @@ with tab3:
     if uploaded is not None:
         batch_df = pd.read_csv(uploaded)
     else:
-        st.info("Showing sample batch scoring on `data/customer_churn.csv`.")
+        st.info("Showing sample batch scoring on the bundled SQL dataset.")
         batch_df = load_dataset().head(100)
 
     req_cols = {"tenure_months", "contract_type", "auto_pay", "monthly_charges", "total_spend", "support_tickets", "payment_delays", "usage_hours"}
