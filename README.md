@@ -1,3 +1,5 @@
+# Live Demo
+https://customer-churn-analytics-uotajat8sh5wbs9abqpngn.streamlit.app/
 # Customer Churn & Classification Analytics Engine
 
 End-to-end customer churn prediction pipeline featuring SQL relational data extraction, SMOTE resampling for class imbalance, multi-model benchmarking (Logistic Regression, Decision Tree, XGBoost), and a live Streamlit monitoring dashboard.
